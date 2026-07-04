@@ -12,7 +12,10 @@ produce the same outputs under **MLton** and **Poly/ML**.
 - **Protocol** — a request is a single line `gemini://host/path<CR><LF>` (max
   1024 bytes); a response header is `<STATUS><SP><META><CR><LF>` with a
   two-digit status. `Gemini.Status.category` classifies a status by its
-  leading digit.
+  leading digit. The port is parsed via `IntInf` and bounded to the fixed
+  32-bit range, so an oversized port makes `parseRequest` return `NONE`
+  identically on MLton (32-bit `int`) and Poly/ML (63-bit `int`) rather than
+  raising `Overflow` on MLton (a real port is 0..65535).
 - **gemtext** — `Gemini.Text.parse` turns a document into typed lines, and
   `Gemini.Text.render` turns them back; `parse ∘ render ∘ parse` is a fixed
   point. Line types: text, link, heading, list item, quote, and preformat
@@ -128,16 +131,17 @@ examples/
   demo.sml      request/header/gemtext walkthrough
 test/
   harness.sml   shared assertion harness
-  test.sml      Gemini wire-form + gemtext vectors (51 checks)
+  test.sml      Gemini wire-form + gemtext vectors (55 checks)
   entry.sml / main.sml
 tools/polybuild Poly/ML build wrapper
 ```
 
 ## Tests
 
-51 deterministic checks against real Gemini wire forms and gemtext: request
+55 deterministic checks against real Gemini wire forms and gemtext: request
 parsing (default/explicit port, query, host-only, malformed, the 1024-byte
-limit), `formatRequest` round-trips; response header parse/format with
+limit, oversized ports rejected identically on both compilers),
+`formatRequest` round-trips; response header parse/format with
 two-digit padding and empty meta; status `category` across all six classes
 plus `Unknown`; every gemtext line type, preformat blocks (with/without alt,
 literal contents, unterminated-at-EOF), CRLF handling, and `parse`/`render`

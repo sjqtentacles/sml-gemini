@@ -87,11 +87,24 @@ struct
                 case indexWhere (after, fn c => c = #"?") of
                   NONE => (after, "")
                 | SOME k => (String.substring (after, 0, k), String.extract (after, k + 1, NONE))
+              (* Parse the port via IntInf and bound it to the fixed 32-bit
+                 range so the result is identical on MLton (default 32-bit int)
+                 and Poly/ML (63-bit int): the all-digit check passes for a huge
+                 port, but an unbounded `Int.fromString` raises Overflow past
+                 2^31 on MLton while Poly/ML silently accepts a nonsensical
+                 value. Out-of-range yields NONE (the request fails to parse).
+                 A real port is 0..65535, well within 32-bit. *)
               val portResult =
                 case portOpt of
                   NONE => SOME defaultPort
-                | SOME p => if p <> "" andalso CharVector.all Char.isDigit p
-                            then Int.fromString p else NONE
+                | SOME p =>
+                    if p <> "" andalso CharVector.all Char.isDigit p
+                    then (case IntInf.fromString p of
+                            SOME n =>
+                              if n >= ~2147483648 andalso n <= 2147483647
+                              then SOME (IntInf.toInt n) else NONE
+                          | NONE => NONE)
+                    else NONE
             in
               if scheme = "" orelse host = "" then NONE
               else case portResult of

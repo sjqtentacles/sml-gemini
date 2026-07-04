@@ -42,6 +42,28 @@ struct
       val () = checkBool "accepts a bare LF terminator"
                  (true, Option.isSome (G.parseRequest "gemini://h/p\n"))
 
+      val () = section "parseRequest: oversized port (cross-compiler bounded parse)"
+      (* An all-digit port past the fixed 32-bit range must yield NONE (the
+         documented failure), never a raw `Overflow`. The digit check passes,
+         but MLton's default `int` is 32-bit and `Int.fromString` raises
+         `Overflow` past 2^31, while Poly/ML's 63-bit `int` silently accepts a
+         nonsensical port -- so an unbounded parse both crashes MLton and
+         diverges across compilers. `parseRequest` must return NONE out of
+         range. A real port is 0..65535, so bounding to 32-bit loses nothing. *)
+      fun reqErr url =
+        (if Option.isSome (G.parseRequest url) then "some" else "none")
+        handle Overflow => "overflow"
+             | _        => "other"
+      val () = checkString "port 99999999999 -> NONE, not Overflow"
+                 ("none", reqErr "gemini://h:99999999999/\r\n")
+      val () = checkString "port 2147483648 -> NONE, not Overflow"
+                 ("none", reqErr "gemini://h:2147483648/\r\n")
+      (* the in-range boundary and a normal port still parse *)
+      val () = checkString "port 2147483647 (max 32-bit) still parses"
+                 ("some", reqErr "gemini://h:2147483647/\r\n")
+      val rPort = valOf (G.parseRequest "gemini://h:8080/\r\n")
+      val () = checkInt "normal port 8080 still parses" (8080, #port rPort)
+
       val () = section "formatRequest"
       val () = checkString "canonical round form"
                  ("gemini://geminiprotocol.net/\r\n",
