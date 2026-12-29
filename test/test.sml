@@ -48,8 +48,8 @@ struct
          but MLton's default `int` is 32-bit and `Int.fromString` raises
          `Overflow` past 2^31, while Poly/ML's 63-bit `int` silently accepts a
          nonsensical port -- so an unbounded parse both crashes MLton and
-         diverges across compilers. `parseRequest` must return NONE out of
-         range. A real port is 0..65535, so bounding to 32-bit loses nothing. *)
+         diverges across compilers. `parseRequest` must return NONE for
+         anything outside 1..65535. *)
       fun reqErr url =
         (if Option.isSome (G.parseRequest url) then "some" else "none")
         handle Overflow => "overflow"
@@ -59,8 +59,12 @@ struct
       val () = checkString "port 2147483648 -> NONE, not Overflow"
                  ("none", reqErr "gemini://h:2147483648/\r\n")
       (* the in-range boundary and a normal port still parse *)
-      val () = checkString "port 2147483647 (max 32-bit) still parses"
-                 ("some", reqErr "gemini://h:2147483647/\r\n")
+      val () = checkString "port 2147483647 (max 32-bit) -> NONE"
+                 ("none", reqErr "gemini://h:2147483647/\r\n")
+      val () = checkString "port 65536 -> NONE" ("none", reqErr "gemini://h:65536/\r\n")
+      val () = checkString "port 65535 parses" ("some", reqErr "gemini://h:65535/\r\n")
+      val () = checkString "port 1 parses" ("some", reqErr "gemini://h:1/\r\n")
+      val () = checkString "port 0 -> NONE" ("none", reqErr "gemini://h:0/\r\n")
       val rPort = valOf (G.parseRequest "gemini://h:8080/\r\n")
       val () = checkInt "normal port 8080 still parses" (8080, #port rPort)
 
@@ -91,10 +95,89 @@ struct
                  (true, not (Option.isSome (G.parseHeader "x0 oops\r\n")))
       val () = checkString "format header"
                  ("20 text/gemini\r\n", G.formatHeader {status=20, meta="text/gemini"})
-      val () = checkString "format pads single digit"
-                 ("09 \r\n", G.formatHeader {status=9, meta=""})
+      fun raisesFail f = (ignore (f ()); false) handle Fail _ => true | _ => false
+      val () = check "format rejects status 9"
+                 (raisesFail (fn () => G.formatHeader {status=9, meta=""}))
       val () = checkBool "header round-trips"
                  (true, h1 = valOf (G.parseHeader (G.formatHeader h1)))
+
+      (* =============== strictness =============== *)
+      fun xs n = CharVector.tabulate (n, fn _ => #"x")
+      fun req s =
+        case G.parseRequest s of
+          NONE => "NONE"
+        | SOME {scheme, host, port, path, query} =>
+            String.concatWith "|" [scheme, host, Int.toString port, path, query]
+      fun hdr s =
+        case G.parseHeader s of
+          NONE => "NONE" | SOME {status, meta} => Int.toString status ^ "|" ^ meta
+
+      val () = section "parseRequest: the 1024-byte limit is on the URL"
+      fun urlOf n = "gemini://h/" ^ xs (n - 11)
+      fun fits s = Option.isSome (G.parseRequest s)
+      val () = checkBool "1023 bytes + CRLF" (true, fits (urlOf 1023 ^ "\r\n"))
+      val () = checkBool "1024 bytes + CRLF" (true, fits (urlOf 1024 ^ "\r\n"))
+      val () = checkBool "1024 bytes, no terminator" (true, fits (urlOf 1024))
+      val () = checkBool "1025 bytes + CRLF" (false, fits (urlOf 1025 ^ "\r\n"))
+      val () = checkBool "1025 bytes, no terminator" (false, fits (urlOf 1025))
+
+      val () = section "parseRequest: IPv6 literals"
+      val () = checkString "with port" ("gemini|[::1]|1966|/|", req "gemini://[::1]:1966/\r\n")
+      val () = checkString "without port" ("gemini|[2001:db8::1]|1965|/a|q", req "gemini://[2001:db8::1]/a?q\r\n")
+      val () = checkString "unclosed bracket" ("NONE", req "gemini://[::1/\r\n")
+      val () = checkString "junk after bracket" ("NONE", req "gemini://[::1]x/\r\n")
+      val () = checkString "empty brackets" ("NONE", req "gemini://[]/\r\n")
+      val () = checkString "empty port" ("NONE", req "gemini://[::1]:/\r\n")
+      val () = checkString "formats with its port" ("gemini://[::1]:1966/\r\n",
+                 G.formatRequest {scheme="gemini", host="[::1]", port=1966, path="/", query=""})
+
+      val () = section "parseRequest: not an absolute Gemini URL"
+      val () = checkString "userinfo" ("NONE", req "gemini://user@example.org/\r\n")
+      val () = checkString "@ in path is fine" ("gemini|h|1965|/@a|b@c", req "gemini://h/@a?b@c\r\n")
+      val () = checkString "fragment after path" ("NONE", req "gemini://h/p#frag\r\n")
+      val () = checkString "fragment after host" ("NONE", req "gemini://h#frag\r\n")
+      val () = checkString "scheme with a slash" ("NONE", req "/x?u=gemini://h/\r\n")
+      val () = checkString "scheme starting with a digit" ("NONE", req "1a://h/\r\n")
+      val () = checkString "other schemes parse" ("a+b-c.1|h|1965|/|", req "a+b-c.1://h/\r\n")
+
+      val () = section "line breaks inside a line"
+      val () = checkString "request, CRLF" ("NONE", req "gemini://h/a\r\nextra")
+      val () = checkString "request, LF then CRLF" ("NONE", req "gemini://h/a\n\r\n")
+      val () = checkString "request, lone CR" ("NONE", req "gemini://h/a\rb\r\n")
+      val () = checkString "request, NUL" ("NONE", req "gemini://h/a\000\r\n")
+      val () = checkString "header, second line" ("NONE", hdr "20 text/gemini\r\n# Hi\n")
+      val () = checkString "header, lone CR" ("NONE", hdr "20 a\rb\r\n")
+      val () = check "formatHeader rejects them"
+                 (raisesFail (fn () => G.formatHeader {status=20, meta="a\r\n31 gemini://evil/"}))
+      val () = check "formatRequest rejects them"
+                 (raisesFail (fn () => G.formatRequest {scheme="gemini", host="h", port=1965,
+                                                        path="/a\r\nb", query=""}))
+
+      val () = section "parseHeader: status range and missing meta"
+      val () = checkString "05" ("NONE", hdr "05 x\r\n")
+      val () = checkString "70" ("NONE", hdr "70 x\r\n")
+      val () = checkString "99" ("NONE", hdr "99 x\r\n")
+      val () = checkString "10" ("10|x", hdr "10 x\r\n")
+      val () = checkString "69" ("69|x", hdr "69 x\r\n")
+      val () = checkString "20 alone" ("NONE", hdr "20\r\n")
+      val () = checkString "30 alone" ("NONE", hdr "30\r\n")
+      val () = checkString "40 alone" ("40|", hdr "40\r\n")
+
+      val () = section "formatters only emit legal lines"
+      fun fh (st, m) = Option.isSome (G.formatHeaderOpt {status=st, meta=m})
+      fun fr (sch, h, p, pa, q) =
+        Option.isSome (G.formatRequestOpt {scheme=sch, host=h, port=p, path=pa, query=q})
+      val () = checkBool "status 10" (true, fh (10, "x"))
+      val () = checkBool "status 69, empty meta" (true, fh (69, ""))
+      val () = checkBool "status 70" (false, fh (70, "x"))
+      val () = checkBool "status 200" (false, fh (200, "x"))
+      val () = checkBool "status ~5" (false, fh (~5, ""))
+      val () = checkBool "legal request" (true, fr ("gemini", "h", 65535, "/a", "q"))
+      val () = checkBool "port ~1" (false, fr ("gemini", "h", ~1, "/", ""))
+      val () = checkBool "port 65536" (false, fr ("gemini", "h", 65536, "/", ""))
+      val () = checkBool "path without slash" (false, fr ("gemini", "h", 1965, "x", ""))
+      val () = checkBool "slash in host" (false, fr ("gemini", "h/x", 1965, "/", ""))
+      val () = checkBool "over-long URL" (false, fr ("gemini", "h", 1965, "/" ^ xs 1024, ""))
 
       (* =============== status categories =============== *)
       val () = section "Status.category"
@@ -141,6 +224,49 @@ struct
       val () = checkBool "unterminated preformat closes at EOF"
                  (true, T.parse "```\nx\ny\n"
                         = [T.Pre {alt=NONE, lines=["x", "y"]}])
+
+      val () = section "gemtext: line terminators and whitespace"
+      val () = checkBool "lone CR is kept" (true, T.parse "a\rb\n" = [T.Text "a\rb"])
+      val () = checkBool "only one CR belongs to CRLF"
+                 (true, T.parse "a\r\r\nb" = [T.Text "a\r", T.Text "b"])
+      val () = checkBool "CR in a preformatted block"
+                 (true, T.parse "```\n10%\r20%\n```\n" = [T.Pre {alt=NONE, lines=["10%\r20%"]}])
+      val () = checkBool "heading drops all leading whitespace"
+                 (true, T.parse "#  A\n##\tB\n###C\n"
+                        = [T.Heading (1, "A"), T.Heading (2, "B"), T.Heading (3, "C")])
+      val () = checkBool "=> without a URL is text"
+                 (true, T.parse "=>\n=> \t\n" = [T.Text "=>", T.Text "=> \t"])
+
+      val () = section "gemtext: rendering nodes built in code"
+      fun back nodes = T.parse (T.render nodes) handle _ => [T.Text "raised"]
+      val () = checkBool "heading level clamped"
+                 (true, back [T.Heading (~1, "x"), T.Heading (0, "y"), T.Heading (5, "z")]
+                        = [T.Heading (1, "x"), T.Heading (1, "y"), T.Heading (3, "z")])
+      val () = checkBool "line break in an item"
+                 (true, back [T.Item "a\n=> /evil"] = [T.Item "a => /evil"])
+      val () = checkBool "CRLF in heading, quote and alt"
+                 (true, back [T.Heading (1, "a\r\nb"), T.Quote "a\r\nb", T.Pre {alt=SOME "a\r\nb", lines=[]}]
+                        = [T.Heading (1, "a b"), T.Quote "a b", T.Pre {alt=SOME "a b", lines=[]}])
+      val () = checkBool "line break and space in a link"
+                 (true, back [T.Link {url="/a b\n", label=SOME "c\n# d"}]
+                        = [T.Link {url="/a%20b%0A", label=SOME "c # d"}])
+      val () = checkBool "fence inside a preformatted block"
+                 (true, back [T.Pre {alt=NONE, lines=["```", "a\n```b"]}]
+                        = [T.Pre {alt=NONE, lines=[" ```", "a", " ```b"]}])
+      val () = checkBool "text that looks like another line type"
+                 (true, back [T.Text "# a", T.Text "=> /b", T.Text "* c", T.Text ">d", T.Text "```e"]
+                        = [T.Text " # a", T.Text " => /b", T.Text " * c", T.Text " >d", T.Text " ```e"])
+      val () = checkString "multi-line text stays multi-line text"
+                 ("a\n => /evil\n", T.render [T.Text "a\n=> /evil"])
+
+      (* every string of up to five of these characters *)
+      fun strings 0 = [""]
+        | strings n =
+            let val t = strings (n - 1)
+            in "" :: List.concat (List.map (fn c => List.map (fn s => str c ^ s) t)
+                                  (String.explode "#=>* `\r\na")) end
+      val () = checkBool "parse o render o parse = parse, exhaustively"
+                 (true, List.all (fn s => T.parse (T.render (T.parse s)) = T.parse s) (strings 5))
 
       val () = section "gemtext: full document round-trip"
       val doc =

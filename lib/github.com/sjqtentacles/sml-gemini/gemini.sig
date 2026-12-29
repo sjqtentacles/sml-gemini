@@ -9,7 +9,7 @@
    Two parts:
 
    * Protocol — a Gemini request is a single line `gemini://host/path<CR><LF>`
-     limited to 1024 bytes; a response header is `<STATUS><SP><META><CR><LF>`
+     whose URL is limited to 1024 bytes; a response header is `<STATUS><SP><META><CR><LF>`
      where STATUS is a two-digit code. `Status.category` classifies a status
      code by its leading digit (1 input, 2 success, 3 redirect, 4 temporary
      failure, 5 permanent failure, 6 client-certificate).
@@ -30,14 +30,32 @@ sig
                  , path   : string    (* includes leading "/", may be "" *)
                  , query  : string }   (* after "?", "" when absent *)
 
+  (* NONE unless the line is one absolute URL of at most 1024 bytes (not
+     counting the terminator: CRLF, a bare LF, or none) with a well-formed
+     scheme, a host, and a port, if given, in 1..65535. Userinfo, a fragment,
+     and any CR, LF or NUL inside the line are rejected. An IPv6 literal keeps
+     its brackets in `host`. *)
   val parseRequest  : string -> request option
-  val formatRequest : request -> string
+
+  (* The request line, CRLF included. `formatRequestOpt` is NONE, and
+     `formatRequest` raises Fail, for a record that no request line parses to
+     (a line break in a field, a port out of range, a path without "/", ...). *)
+  val formatRequestOpt : request -> string option
+  val formatRequest    : request -> string
 
   (* ---------------- protocol: response header ---------------- *)
   type header = { status : int, meta : string }
 
+  (* NONE unless the status is 10..69 and the line has no CR, LF or NUL before
+     its terminator. The space after the status may be missing only for 4x, 5x
+     and 6x. `raw` is the header line alone, without the response body. *)
   val parseHeader  : string -> header option
-  val formatHeader : header -> string
+
+  (* The header line, CRLF included. `formatHeaderOpt` is NONE, and
+     `formatHeader` raises Fail, for a status outside 10..69 or a meta
+     containing CR, LF or NUL. *)
+  val formatHeaderOpt : header -> string option
+  val formatHeader    : header -> string
 
   (* ---------------- status categories ---------------- *)
   structure Status :
@@ -65,7 +83,17 @@ sig
       | Quote   of string                        (* quote text *)
       | Pre     of { alt : string option, lines : string list }
 
+    (* Lines end at LF or CRLF; a CR elsewhere is kept as an ordinary
+       character. `=>` with no URL is a Text line. *)
     val parse  : string -> line list
+
+    (* Whatever `parse` returned is written so that it parses back to the same
+       lines. In nodes built by hand, content that would start a line of
+       another kind is adjusted: a line break in a link, heading, item, quote
+       or alt text becomes a space; a line break in Text or in a Pre line
+       starts another such line; whitespace in a URL is percent-encoded; Text
+       that looks like another line type, and a Pre line that looks like a
+       fence, get a leading space; heading levels are clamped to 1..3. *)
     val render : line list -> string
   end
 
