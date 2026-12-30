@@ -95,9 +95,8 @@ struct
                  (true, not (Option.isSome (G.parseHeader "x0 oops\r\n")))
       val () = checkString "format header"
                  ("20 text/gemini\r\n", G.formatHeader {status=20, meta="text/gemini"})
-      fun raisesFail f = (ignore (f ()); false) handle Fail _ => true | _ => false
-      val () = check "format rejects status 9"
-                 (raisesFail (fn () => G.formatHeader {status=9, meta=""}))
+      val () = checkString "format pads single digit"
+                 ("09 \r\n", G.formatHeader {status=9, meta=""})
       val () = checkBool "header round-trips"
                  (true, h1 = valOf (G.parseHeader (G.formatHeader h1)))
 
@@ -147,11 +146,16 @@ struct
       val () = checkString "request, NUL" ("NONE", req "gemini://h/a\000\r\n")
       val () = checkString "header, second line" ("NONE", hdr "20 text/gemini\r\n# Hi\n")
       val () = checkString "header, lone CR" ("NONE", hdr "20 a\rb\r\n")
-      val () = check "formatHeader rejects them"
-                 (raisesFail (fn () => G.formatHeader {status=20, meta="a\r\n31 gemini://evil/"}))
-      val () = check "formatRequest rejects them"
-                 (raisesFail (fn () => G.formatRequest {scheme="gemini", host="h", port=1965,
-                                                        path="/a\r\nb", query=""}))
+      val inject = {scheme="gemini", host="h", port=1965, path="/a\r\nb", query="c\000\nd"}
+      val () = checkString "formatHeader keeps to one line"
+                 ("20 a  31 gemini://evil/ \r\n",
+                  G.formatHeader {status=20, meta="a\r\n31 gemini://evil/\000"})
+      val () = checkString "formatRequest keeps to one line"
+                 ("gemini://h/a%0D%0Ab?c%00%0Ad\r\n", G.formatRequest inject)
+      val () = checkBool "formatHeaderOpt rejects them"
+                 (false, Option.isSome (G.formatHeaderOpt {status=20, meta="a\r\nb"}))
+      val () = checkBool "formatRequestOpt rejects them"
+                 (false, Option.isSome (G.formatRequestOpt inject))
 
       val () = section "parseHeader: status range and missing meta"
       val () = checkString "05" ("NONE", hdr "05 x\r\n")
@@ -163,16 +167,20 @@ struct
       val () = checkString "30 alone" ("NONE", hdr "30\r\n")
       val () = checkString "40 alone" ("40|", hdr "40\r\n")
 
-      val () = section "formatters only emit legal lines"
+      val () = section "the Opt formatters only emit legal lines"
       fun fh (st, m) = Option.isSome (G.formatHeaderOpt {status=st, meta=m})
       fun fr (sch, h, p, pa, q) =
         Option.isSome (G.formatRequestOpt {scheme=sch, host=h, port=p, path=pa, query=q})
       val () = checkBool "status 10" (true, fh (10, "x"))
       val () = checkBool "status 69, empty meta" (true, fh (69, ""))
+      val () = checkBool "status 9" (false, fh (9, ""))
       val () = checkBool "status 70" (false, fh (70, "x"))
       val () = checkBool "status 200" (false, fh (200, "x"))
       val () = checkBool "status ~5" (false, fh (~5, ""))
       val () = checkBool "legal request" (true, fr ("gemini", "h", 65535, "/a", "q"))
+      val () = checkBool "query already in path" (true, fr ("gemini", "h", 1965, "/a?b", ""))
+      val () = checkString "formatRequest, query already in path" ("gemini://h/a?b\r\n",
+                 G.formatRequest {scheme="gemini", host="h", port=1965, path="/a?b", query=""})
       val () = checkBool "port ~1" (false, fr ("gemini", "h", ~1, "/", ""))
       val () = checkBool "port 65536" (false, fr ("gemini", "h", 65536, "/", ""))
       val () = checkBool "path without slash" (false, fr ("gemini", "h", 1965, "x", ""))

@@ -142,21 +142,31 @@ struct
             end
     end
 
-  (* A record is formatted only if its line parses back to the same record. *)
-  fun formatRequestOpt (r as {scheme, host, port, path, query} : request) =
-    let
-      val line =
-        scheme ^ "://" ^ host
-        ^ (if port = defaultPort then "" else ":" ^ Int.toString port)
-        ^ path
-        ^ (if query = "" then "" else "?" ^ query)
-        ^ "\r\n"
-    in if parseRequest line = SOME r then SOME line else NONE end
+  (* Percent-encode the characters that could end the line early. *)
+  val encodeBreaks =
+    String.translate
+      (fn #"\r" => "%0D" | #"\n" => "%0A" | #"\000" => "%00" | c => String.str c)
 
-  fun formatRequest r =
-    case formatRequestOpt r of
-      SOME line => line
-    | NONE => raise Fail "Gemini.formatRequest: not a valid request"
+  fun requestUrl ({scheme, host, port, path, query} : request) =
+    scheme ^ "://" ^ host
+    ^ (if port = defaultPort then "" else ":" ^ Int.toString port)
+    ^ path
+    ^ (if query = "" then "" else "?" ^ query)
+
+  fun formatRequest r = encodeBreaks (requestUrl r) ^ "\r\n"
+
+  (* Path and query are not compared: a "?" already in `path` makes a legal line
+     that merely parses with the query split off. *)
+  fun formatRequestOpt (r : request) =
+    let val line = requestUrl r ^ "\r\n"
+    in
+      case parseRequest line of
+        NONE => NONE
+      | SOME r' =>
+          if #scheme r' = #scheme r andalso #host r' = #host r
+             andalso #port r' = #port r
+          then SOME line else NONE
+    end
 
   (* ---- response header ---- *)
 
@@ -185,10 +195,13 @@ struct
     let val line = Int.toString status ^ " " ^ meta ^ "\r\n"
     in if parseHeader line = SOME h then SOME line else NONE end
 
-  fun formatHeader h =
-    case formatHeaderOpt h of
-      SOME line => line
-    | NONE => raise Fail "Gemini.formatHeader: not a valid header"
+  fun pad2 n = if n >= 0 andalso n < 10 then "0" ^ Int.toString n else Int.toString n
+
+  fun formatHeader ({status, meta} : header) =
+    pad2 status ^ " "
+    ^ String.map (fn c => if c = #"\r" orelse c = #"\n" orelse c = #"\000"
+                          then #" " else c) meta
+    ^ "\r\n"
 
   (* ---- status categories ---- *)
 

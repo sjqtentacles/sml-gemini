@@ -37,9 +37,11 @@ sig
      its brackets in `host`. *)
   val parseRequest  : string -> request option
 
-  (* The request line, CRLF included. `formatRequestOpt` is NONE, and
-     `formatRequest` raises Fail, for a record that no request line parses to
-     (a line break in a field, a port out of range, a path without "/", ...). *)
+  (* The request line, CRLF included. `formatRequestOpt` is NONE unless the
+     line is one `parseRequest` accepts, with the same scheme, host and port (so
+     not for a line break in a field, a port out of range, a path without
+     "/", ...). `formatRequest` does not check the record, but always gives
+     exactly one line: CR, LF and NUL in a field are percent-encoded. *)
   val formatRequestOpt : request -> string option
   val formatRequest    : request -> string
 
@@ -51,9 +53,10 @@ sig
      and 6x. `raw` is the header line alone, without the response body. *)
   val parseHeader  : string -> header option
 
-  (* The header line, CRLF included. `formatHeaderOpt` is NONE, and
-     `formatHeader` raises Fail, for a status outside 10..69 or a meta
-     containing CR, LF or NUL. *)
+  (* The header line, CRLF included. `formatHeaderOpt` is NONE for a status
+     outside 10..69 or a meta containing CR, LF or NUL. `formatHeader` does not
+     check the status, but always gives exactly one line: CR, LF and NUL in the
+     meta become spaces. *)
   val formatHeaderOpt : header -> string option
   val formatHeader    : header -> string
 
@@ -93,7 +96,9 @@ sig
        or alt text becomes a space; a line break in Text or in a Pre line
        starts another such line; whitespace in a URL is percent-encoded; Text
        that looks like another line type, and a Pre line that looks like a
-       fence, get a leading space; heading levels are clamped to 1..3. *)
+       fence, get a leading space; heading levels are clamped to 1..3. A link
+       with an empty url has no gemtext form: it reads back as Text or, if it
+       has a label, with the label's first word as its url. *)
     val render : line list -> string
   end
 

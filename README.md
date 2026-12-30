@@ -14,9 +14,10 @@ produce the same outputs under **MLton** and **Poly/ML**.
   two-digit status. `Gemini.Status.category` classifies a status by its
   leading digit. `parseRequest` returns `NONE` for a port outside 1..65535,
   userinfo, a fragment, or a malformed scheme, and both parsers do for a line
-  break inside the line. `formatRequest` and `formatHeader` raise `Fail` for a
-  value that is not a legal line, so an untrusted field cannot inject one; the
-  `...Opt` variants return `NONE` instead.
+  break inside the line. `formatRequest` and `formatHeader` always give exactly
+  one line, so an untrusted field cannot inject another (a line break is
+  percent-encoded in a request and becomes a space in a header); the `...Opt`
+  variants return `NONE` for a value that is not a legal line.
 - **gemtext** — `Gemini.Text.parse` turns a document into typed lines, and
   `Gemini.Text.render` turns them back; `parse ∘ render ∘ parse` is a fixed
   point. Line types: text, link, heading, list item, quote, and preformat
@@ -31,12 +32,12 @@ structure Gemini : sig
                  , path : string, query : string }
   val parseRequest  : string -> request option   (* default port 1965 *)
   val formatRequestOpt : request -> string option
-  val formatRequest : request -> string          (* raises Fail if illegal *)
+  val formatRequest : request -> string
 
   type header = { status : int, meta : string }
   val parseHeader  : string -> header option
   val formatHeaderOpt : header -> string option
-  val formatHeader : header -> string            (* raises Fail if illegal *)
+  val formatHeader : header -> string
 
   structure Status : sig
     datatype category =
@@ -135,18 +136,18 @@ examples/
   demo.sml      request/header/gemtext walkthrough
 test/
   harness.sml   shared assertion harness
-  test.sml      Gemini wire-form + gemtext vectors (118 checks)
+  test.sml      Gemini wire-form + gemtext vectors (123 checks)
   entry.sml / main.sml
 tools/polybuild Poly/ML build wrapper
 ```
 
 ## Tests
 
-118 deterministic checks against real Gemini wire forms and gemtext: request
+123 deterministic checks against real Gemini wire forms and gemtext: request
 parsing (default/explicit port, query, host-only, malformed, the 1024-byte
 limit, oversized ports rejected identically on both compilers),
 `formatRequest` round-trips; response header parse/format with
-empty meta and rejected statuses; status `category` across all six classes
+two-digit padding, empty meta and rejected statuses; status `category` across all six classes
 plus `Unknown`; every gemtext line type, preformat blocks (with/without alt,
 literal contents, unterminated-at-EOF), CRLF handling, and `parse`/`render`
 fixed-point round-trips. Run `make all-tests` to verify byte-identical output
